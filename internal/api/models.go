@@ -95,7 +95,10 @@ type SecurityEvent struct {
 // EventsResponse is the top-level response envelope from the F5 XC events API.
 // The API returns each event as a JSON-encoded string inside the events array.
 type EventsResponse struct {
-	RawEvents []string `json:"events"`
+	RawEvents      []string        `json:"events"`
+	TotalHits      string          `json:"total_hits"`
+	ScrollID       string          `json:"scroll_id"`
+	LastSortValues json.RawMessage `json:"last_sort_values"`
 }
 
 // eventsRequest is the POST body sent to the F5 XC events API.
@@ -104,4 +107,5 @@ type eventsRequest struct {
 	EndTime   string `json:"end_time"`
 	Namespace string `json:"namespace"`
 	Query     string `json:"query"`
+	Limit     int    `json:"limit,omitempty"`
 }

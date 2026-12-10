@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -133,5 +134,100 @@ func TestFetchEvents_InvalidWindow(t *testing.T) {
 	_, err = client.FetchEvents(context.Background(), "ns", "", 25)
 	if err == nil {
 		t.Fatal("expected error for hours=25, got nil")
+	}
+}
+
+// --- Tests for FetchAllNSEvents ---
+
+// TestFetchAllNSEvents_SystemNamespace verifies the request uses "system" namespace
+// and includes the limit and query in the body.
+func TestFetchAllNSEvents_SystemNamespace(t *testing.T) {
+	var capturedBody eventsRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&capturedBody); err != nil {
+			t.Fatalf("decode request body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(EventsResponse{RawEvents: []string{}})
+	}))
+	defer srv.Close()
+
+	client := newTestClient(srv.URL, "test-key")
+	query := `{waf_details.signatures.signature_id=~"200204138"}`
+	_, err := client.FetchAllNSEvents(context.Background(), query, 500, 4)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if capturedBody.Namespace != "system" {
+		t.Errorf("namespace = %q, want %q", capturedBody.Namespace, "system")
+	}
+	if capturedBody.Query != query {
+		t.Errorf("query = %q, want %q", capturedBody.Query, query)
+	}
+	if capturedBody.Limit != 500 {
+		t.Errorf("limit = %d, want 500", capturedBody.Limit)
+	}
+}
+
+// TestFetchAllNSEvents_TwoPassUnmarshal verifies the double-encoded events are parsed.
+func TestFetchAllNSEvents_TwoPassUnmarshal(t *testing.T) {
+	eventJSON := `{"src_ip":"10.0.0.1","sec_event_type":"waf_sec_event","vh_name":"ves-io-http-loadbalancer-app-a","namespace":"prod"}`
+	raw, _ := json.Marshal(eventJSON) // double-encode: string inside JSON
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"events":[%s],"total_hits":"1","scroll_id":"","last_sort_values":null}`, string(raw))
+	}))
+	defer srv.Close()
+
+	client := newTestClient(srv.URL, "test-key")
+	events, err := client.FetchAllNSEvents(context.Background(), "", 100, 1)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("got %d events, want 1", len(events))
+	}
+	if events[0].SrcIP != "10.0.0.1" {
+		t.Errorf("src_ip = %q, want %q", events[0].SrcIP, "10.0.0.1")
+	}
+	if events[0].VhName != "ves-io-http-loadbalancer-app-a" {
+		t.Errorf("vh_name = %q, want %q", events[0].VhName, "ves-io-http-loadbalancer-app-a")
+	}
+	if events[0].Namespace != "prod" {
+		t.Errorf("namespace = %q, want %q", events[0].Namespace, "prod")
+	}
+}
+
+// TestFetchAllNSEvents_InvalidWindow checks that invalid hours return an error.
+func TestFetchAllNSEvents_InvalidWindow(t *testing.T) {
+	client := &Client{httpClient: &http.Client{}}
+	_, err := client.FetchAllNSEvents(context.Background(), "", 500, 0)
+	if err == nil {
+		t.Fatal("expected error for hours=0, got nil")
+	}
+	_, err = client.FetchAllNSEvents(context.Background(), "", 500, 25)
+	if err == nil {
+		t.Fatal("expected error for hours=25, got nil")
+	}
+}
+
+// TestFetchAllNSEvents_AuthHeader verifies the APIToken header is sent.
+func TestFetchAllNSEvents_AuthHeader(t *testing.T) {
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		json.NewDecoder(r.Body).Decode(&eventsRequest{})
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(EventsResponse{})
+	}))
+	defer srv.Close()
+
+	client := newTestClient(srv.URL, "my-secret-key")
+	client.FetchAllNSEvents(context.Background(), "", 100, 1)
+
+	if gotAuth != "APIToken my-secret-key" {
+		t.Errorf("Authorization header = %q, want %q", gotAuth, "APIToken my-secret-key")
 	}
 }

@@ -9,6 +9,9 @@ let currentWindow   = 1;
 let expandedIdx     = null;   // index in filtered[] of the currently-expanded row
 let currentTypeFilter = '';
 let currentSigFilter  = '';
+let currentScope      = 'ns';     // 'ns' = single namespace, 'all' = tenant-wide
+let groupedResults    = [];       // [{vhName, namespace, count, events[], expanded}]
+let expandedGroup     = null;     // index in groupedResults of expanded group
 
 let timelineChart = null;
 let doughnutChart = null;
@@ -158,10 +161,24 @@ function onSigSearch(val) {
   renderTable();
 }
 
+function onScopeToggle(checked) {
+  currentScope = checked ? 'all' : 'ns';
+  const nsInput = document.getElementById('namespace-input');
+  const lbInput = document.getElementById('lb-input');
+  nsInput.disabled = checked;
+  lbInput.disabled = checked;
+  nsInput.style.opacity = checked ? '0.4' : '1';
+  lbInput.style.opacity = checked ? '0.4' : '1';
+}
+
 function refresh() {
   saveSettings();
   if (!getApiKey()) { showSetupPrompt(true); return; }
-  fetchEvents(currentWindow, getLB());
+  if (currentScope === 'all') {
+    fetchAllNSEvents(currentWindow, currentSigFilter);
+  } else {
+    fetchEvents(currentWindow, getLB());
+  }
 }
 
 function exportCSV() {
@@ -237,6 +254,157 @@ async function fetchEvents(window, lb) {
   } finally {
     showLoading(false);
   }
+}
+
+/* ── Fetch (all namespaces) ───────────────────────────────────────── */
+async function fetchAllNSEvents(window, sig) {
+  showLoading(true);
+  dismissError();
+
+  const key    = getApiKey();
+  const tenant = getTenant();
+
+  try {
+    const params = new URLSearchParams({ window });
+    if (sig) params.set('sig', sig);
+
+    const resp = await fetch(`/api/all-events?${params}`, {
+      headers: { 'X-Api-Key': key, 'X-Tenant': tenant }
+    });
+
+    if (resp.status === 401) {
+      const body = await resp.json().catch(() => ({}));
+      throw new Error(body.error || 'API key rejected — check the key and try again.');
+    }
+    if (!resp.ok) {
+      const msg = await resp.text();
+      throw new Error(`Server error ${resp.status}: ${msg}`);
+    }
+
+    const data = await resp.json();
+    allEvents         = Array.isArray(data) ? data : [];
+    currentPage       = 1;
+    expandedIdx       = null;
+    expandedGroup     = null;
+    currentTypeFilter = '';
+
+    // Group events by vh_name + namespace
+    const groups = {};
+    allEvents.forEach(e => {
+      const key = (e.vh_name || 'unknown') + '|' + (e.namespace || 'unknown');
+      if (!groups[key]) {
+        groups[key] = { vhName: e.vh_name || 'unknown', namespace: e.namespace || 'unknown', count: 0, events: [] };
+      }
+      groups[key].count++;
+      groups[key].events.push(e);
+    });
+    groupedResults = Object.values(groups).sort((a, b) => b.count - a.count);
+
+    renderAllScoped();
+  } catch (err) {
+    showError(err.message);
+  } finally {
+    showLoading(false);
+  }
+}
+
+/* ── Render (scope-aware) ────────────────────────────────────────── */
+function renderAllScoped() {
+  const summaryEl  = document.getElementById('summary-view');
+  const tableWrap  = document.getElementById('table-wrap');
+
+  if (currentScope === 'all' && groupedResults.length > 0) {
+    summaryEl.classList.remove('hidden');
+    tableWrap.classList.add('hidden');
+    renderSummaryView();
+    renderStats();
+  } else if (currentScope === 'all' && groupedResults.length === 0) {
+    summaryEl.classList.remove('hidden');
+    tableWrap.classList.add('hidden');
+    summaryEl.innerHTML = '<div class="empty-state" style="padding:40px;text-align:center;">No events found across namespaces. Try a different signature ID or time window.</div>';
+    renderStats();
+  } else {
+    summaryEl.classList.add('hidden');
+    tableWrap.classList.remove('hidden');
+    renderAll();
+  }
+}
+
+/* ── Summary view (grouped by LB) ───────────────────────────────── */
+function renderSummaryView() {
+  const el = document.getElementById('summary-view');
+
+  let html = `<div class="summary-header">
+    <span class="summary-title">${allEvents.length.toLocaleString()} events across ${groupedResults.length} load balancer${groupedResults.length !== 1 ? 's' : ''}</span>
+  </div>`;
+
+  groupedResults.forEach((g, gi) => {
+    const isExpanded = expandedGroup === gi;
+    const shortLB = g.vhName.replace(/^ves-io-http-loadbalancer-/, '');
+
+    html += `<div class="summary-group ${isExpanded ? 'summary-group-expanded' : ''}">
+      <div class="summary-row" onclick="toggleGroup(${gi})">
+        <span class="summary-expand">${isExpanded ? '▼' : '▶'}</span>
+        <span class="summary-lb" title="${escHtml(g.vhName)}">${escHtml(shortLB)}</span>
+        <span class="summary-ns badge badge-other">${escHtml(g.namespace)}</span>
+        <span class="summary-count">${g.count} event${g.count !== 1 ? 's' : ''}</span>
+      </div>`;
+
+    if (isExpanded) {
+      html += '<div class="summary-events">';
+      html += `<table class="summary-table"><thead><tr>
+        <th>Time</th><th>Src IP</th><th>Method</th><th>Rsp Code</th>
+        <th>Event Type</th><th>Action</th><th>Domain</th><th>Path</th>
+      </tr></thead><tbody>`;
+
+      g.events.forEach((e, ei) => {
+        const action   = (e.action || '').toUpperCase();
+        const evtClass = eventTypeClass(e.sec_event_type);
+        const actClass = action === 'BLOCK' ? 'row-block' : action === 'ALLOW' ? 'row-allow' : '';
+        const badgeCls = action === 'BLOCK' ? 'badge-block' : action === 'ALLOW' ? 'badge-allow' : 'badge-other';
+        const evType   = (e.sec_event_type || '').replace(/_/g, ' ');
+        const domain   = e.authority || e.vh_name || '';
+        const detailId = `detail-${gi}-${ei}`;
+        const isDetailOpen = e._detailOpen;
+
+        html += `<tr class="data-row ${evtClass} ${actClass}${isDetailOpen ? ' row-expanded' : ''}" onclick="toggleGroupDetail(${gi},${ei})">
+          <td>${isDetailOpen ? '▼ ' : '▶ '}${formatTime(e.time)}</td>
+          <td>${escHtml(e.src_ip || '—')}</td>
+          <td>${escHtml(e.method || '—')}</td>
+          <td>${e.rsp_code || '—'}</td>
+          <td title="${escHtml(e.sec_event_type || '')}">${escHtml(evType || '—')}</td>
+          <td><span class="badge ${badgeCls}">${action || '—'}</span></td>
+          <td title="${escHtml(domain)}">${escHtml(domain || '—')}</td>
+          <td title="${escHtml(e.req_path || '')}">${escHtml(e.req_path || '—')}</td>
+        </tr>`;
+
+        if (isDetailOpen) {
+          html += `<tr class="detail-row" onclick="event.stopPropagation()">
+            <td colspan="8">${buildDetailPanel(e)}</td>
+          </tr>`;
+        }
+      });
+
+      html += '</tbody></table></div>';
+    }
+
+    html += '</div>';
+  });
+
+  el.innerHTML = html;
+}
+
+function toggleGroup(gi) {
+  expandedGroup = (expandedGroup === gi) ? null : gi;
+  // Reset detail expansion within groups
+  groupedResults.forEach(g => g.events.forEach(e => e._detailOpen = false));
+  renderSummaryView();
+}
+
+function toggleGroupDetail(gi, ei) {
+  const e = groupedResults[gi].events[ei];
+  e._detailOpen = !e._detailOpen;
+  renderSummaryView();
 }
 
 /* ── Render all components ────────────────────────────────────────── */
@@ -444,7 +612,7 @@ function renderTable() {
     : '';
 
   if (!slice.length) {
-    tbody.innerHTML = `<tr><td colspan="10"><div class="empty-state">No events found. Adjust the time window or load balancer filter and refresh.</div></td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="11"><div class="empty-state">No events found. Adjust the time window or load balancer filter and refresh.</div></td></tr>`;
     renderPagination(0, 1);
     return;
   }
@@ -471,12 +639,13 @@ function renderTable() {
       <td title="${escHtml(e.sec_event_type || '')}">${escHtml(evType || '—')}</td>
       <td><span class="badge ${badgeCls}">${action || '—'}</span></td>
       <td title="${escHtml(domain)}">${escHtml(domain || '—')}</td>
+      <td title="${escHtml(e.vh_name || '')}">${escHtml(e.vh_name ? e.vh_name.replace(/^ves-io-http-loadbalancer-/, '') : '—')}</td>
       <td title="${escHtml(e.req_path || '')}">${escHtml(e.req_path || '—')}</td>
     </tr>`;
 
     if (isExpanded) {
       html += `<tr class="detail-row" onclick="event.stopPropagation()">
-        <td colspan="10">${buildDetailPanel(e)}</td>
+        <td colspan="11">${buildDetailPanel(e)}</td>
       </tr>`;
     }
   });

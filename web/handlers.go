@@ -78,6 +78,53 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// allEventsHandler handles GET /api/all-events?window=4&sig=200204138&limit=500
+// Searches across all namespaces in the tenant using the all_ns_events endpoint.
+func (s *Server) allEventsHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	client, _ := s.clientForRequest(r)
+	if client == nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		fmt.Fprintln(w, `{"error":"API key required — enter it in the dashboard"}`)
+		return
+	}
+
+	hours, _ := queryParams(r)
+
+	// Build query from ?sig= param
+	query := ""
+	if sig := r.URL.Query().Get("sig"); sig != "" {
+		query = fmt.Sprintf(`{waf_details.signatures.signature_id=~"%s"}`, sig)
+	}
+
+	// Parse ?limit= (default 500, max 10000)
+	limit := 500
+	if l := r.URL.Query().Get("limit"); l != "" {
+		if n, err := strconv.Atoi(l); err == nil && n >= 1 && n <= 10000 {
+			limit = n
+		}
+	}
+
+	events, err := client.FetchAllNSEvents(r.Context(), query, limit, hours)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("fetch all-ns events: %v", err), http.StatusBadGateway)
+		return
+	}
+	if events == nil {
+		events = []api.SecurityEvent{}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(events); err != nil {
+		fmt.Fprintf(os.Stderr, "encode all-ns events: %v\n", err)
+	}
+}
+
 // exportHandler handles GET /api/export?window=1h&lb=my-lb
 // Streams a CSV file download.
 func (s *Server) exportHandler(w http.ResponseWriter, r *http.Request) {

@@ -35,6 +35,7 @@ func NewServer(client *api.Client, cfg *config.Config) *Server {
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/config", s.configHandler)
 	s.mux.HandleFunc("/api/events", s.eventsHandler)
+	s.mux.HandleFunc("/api/all-events", s.allEventsHandler)
 	s.mux.HandleFunc("/api/export", s.exportHandler)
 
 	staticFS, err := fs.Sub(staticFiles, "static")

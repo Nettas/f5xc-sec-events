@@ -88,3 +88,66 @@ Go's `json.Unmarshal` discards unknown fields by default (no `DisallowUnknownFie
 `incremental_activity_info`, `method_counts`, `mitigation_activity_info`
 
 > **Pagination:** Not yet confirmed. Check response for continuation tokens if large result sets are truncated.
+
+---
+
+## All-Namespace Events Endpoint (Tenant-Wide Search)
+
+**Method:** POST  
+**URL:** `https://{tenant}.console.ves.volterra.io/api/data/namespaces/system/app_security/all_ns_events`
+
+**Auth Header:** `Authorization: APIToken <F5XC_API_KEY>`
+
+### Request Body
+
+```json
+{
+  "namespace": "system",
+  "start_time": "<RFC3339>",
+  "end_time":   "<RFC3339>",
+  "query": "{waf_details.signatures.signature_id=~\"200204138\"}",
+  "limit": 500
+}
+```
+
+- `namespace` must be `"system"` — this is a fixed value for the all-namespace endpoint
+- `query` supports LogQL-style syntax with `=~` regex operator and nested dot-path fields
+  - Signature search: `{waf_details.signatures.signature_id=~"<regex>"}`
+  - Empty string returns all events across all namespaces
+- `limit` controls max events returned (integer, optional — API default if omitted)
+
+### Query Syntax
+
+| Operator | Meaning | Example |
+|----------|---------|---------|
+| `=` | Exact match | `{vh_name="ves-io-http-loadbalancer-myapp"}` |
+| `=~` | Regex match | `{waf_details.signatures.signature_id=~"200204138"}` |
+
+Dot-paths reference nested JSON fields: `waf_details.signatures.signature_id`
+
+### Response Shape
+
+Same `events[]` double-encoded string format as the single-namespace endpoint, plus additional fields:
+
+```json
+{
+  "events": ["...", "..."],
+  "total_hits": "42",
+  "aggs": {},
+  "scroll_id": "",
+  "last_sort_values": null
+}
+```
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `events` | `[]string` | JSON-encoded strings (same two-pass unmarshal) |
+| `total_hits` | `string` | Total matching events (string, not integer) |
+| `scroll_id` | `string` | Pagination cursor (empty if no more pages) |
+| `last_sort_values` | `null/array` | Pagination continuation token |
+| `aggs` | `object` | Aggregation data (unused) |
+
+### Notes
+- Discovered 2026-12-10; not in official F5 XC API docs
+- Each returned event includes `namespace` and `vh_name` fields identifying which namespace/LB it came from
+- Events have the same `SecurityEvent` field structure as the single-namespace endpoint

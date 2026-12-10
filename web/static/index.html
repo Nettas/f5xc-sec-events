@@ -71,6 +71,13 @@
           <span id="window-label" class="window-label">Last 1 hour</span>
         </div>
 
+        <!-- ── Scope toggle ─────────────────────────────── -->
+        <div class="nav-label" style="margin-top:20px;">Search Scope</div>
+        <label class="scope-toggle">
+          <input id="scope-toggle" type="checkbox" onchange="onScopeToggle(this.checked)" />
+          <span class="scope-toggle-label">Search all namespaces</span>
+        </label>
+
         <!-- ── Load Balancer ────────────────────────────── -->
         <div class="nav-label" style="margin-top:20px;">Load Balancer</div>
         <input id="lb-input" class="lb-input" type="text" placeholder="e.g. ves-io-{namespace}-{lb-name}"
@@ -156,7 +163,8 @@
             </div>
           </div>
           <div id="type-legend" class="type-legend"></div>
-          <div class="table-wrap">
+          <div id="summary-view" class="summary-view hidden"></div>
+          <div id="table-wrap" class="table-wrap">
             <table id="events-table">
               <thead>
                 <tr>
@@ -169,6 +177,7 @@
                   <th data-col="sec_event_type" onclick="sortBy('sec_event_type')">Event Type <span class="sort-icon"></span></th>
                   <th data-col="action"         onclick="sortBy('action')">Action <span class="sort-icon"></span></th>
                   <th data-col="authority"      onclick="sortBy('authority')">Domain <span class="sort-icon"></span></th>
+                  <th data-col="vh_name"        onclick="sortBy('vh_name')">HTTP-LB <span class="sort-icon"></span></th>
                   <th data-col="req_path"       onclick="sortBy('req_path')">Path <span class="sort-icon"></span></th>
                 </tr>
               </thead>
