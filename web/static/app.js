@@ -8,6 +8,7 @@ let sortDir         = 'desc';
 let currentWindow   = 1;
 let expandedIdx     = null;   // index in filtered[] of the currently-expanded row
 let currentTypeFilter = '';
+let currentSigFilter  = '';
 
 let timelineChart = null;
 let doughnutChart = null;
@@ -143,6 +144,14 @@ function onWindowSlider(val) {
 
 function onTypeFilter(val) {
   currentTypeFilter = val;
+  currentPage = 1;
+  expandedIdx = null;
+  applySort();
+  renderTable();
+}
+
+function onSigSearch(val) {
+  currentSigFilter = val.trim();
   currentPage = 1;
   expandedIdx = null;
   applySort();
@@ -388,9 +397,17 @@ function sortBy(col) {
 }
 
 function applySort() {
-  const source = currentTypeFilter
+  let source = currentTypeFilter
     ? allEvents.filter(e => e.sec_event_type === currentTypeFilter)
     : allEvents;
+  if (currentSigFilter) {
+    const q = currentSigFilter.toLowerCase();
+    source = source.filter(e => {
+      const sigs = parseJsonField(e.signatures);
+      if (!Array.isArray(sigs)) return false;
+      return sigs.some(s => String(s.id || '').toLowerCase().includes(q));
+    });
+  }
   filtered = [...source].sort((a, b) => {
     let av = a[sortCol] ?? '';
     let bv = b[sortCol] ?? '';

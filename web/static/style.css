@@ -608,5 +608,20 @@ tbody tr.evt-unknown.row-expanded        { background: rgba(107,114,128,0.12); }
 }
 .type-filter-select:focus { border-color: var(--accent); }
 
+/* ── Signature ID search input ───────────────────────────────────── */
+.sig-search-input {
+  padding: 4px 8px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+  width: 170px;
+  transition: border-color .15s;
+}
+.sig-search-input:focus { border-color: var(--accent); }
+.sig-search-input::placeholder { color: var(--text-muted); }
+
 /* ── Utilities ────────────────────────────────────────────────────── */
 .hidden { display: none !important; }

@@ -149,6 +149,9 @@
               <select id="type-filter" class="type-filter-select" onchange="onTypeFilter(this.value)">
                 <option value="">All Types</option>
               </select>
+              <input id="sig-search" class="sig-search-input" type="text"
+                     placeholder="Search signature ID…"
+                     oninput="onSigSearch(this.value)">
               <span id="table-info" class="table-info"></span>
             </div>
           </div>
